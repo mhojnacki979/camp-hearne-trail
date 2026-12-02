@@ -84,6 +84,22 @@
     color:var(--brass);border-bottom:1px solid var(--brass);padding-bottom:2px;}
 
 
+  /* ---------- offline audio ---------- */
+  .audio-row{display:flex;gap:11px;align-items:center;padding:11px 12px;margin:2px 0 12px;border-radius:4px;
+    background:rgba(242,193,78,.10);border:1px solid rgba(242,193,78,.35);cursor:pointer;
+    position:relative;overflow:hidden;}
+  .audio-row:hover,.audio-row:focus{background:rgba(242,193,78,.18);outline:none;}
+  .audio-row .ic{flex:none;width:26px;height:26px;border-radius:50%;border:2px solid var(--brass);
+    color:var(--brass);display:grid;place-items:center;font-size:.9rem;}
+  .audio-row .tx{flex:1;min-width:0;}
+  .audio-row .nm{display:block;font-size:.95rem;font-weight:600;color:#f6e6c4;}
+  .audio-row .sc{display:block;font-size:.74rem;color:var(--ink-dim);margin-top:1px;}
+  .audio-row .bar{position:absolute;left:0;bottom:0;height:3px;width:100%;background:transparent;}
+  .audio-row .bar.on{background:rgba(255,255,255,.08);}
+  .audio-row .bar i{display:block;height:100%;width:0;background:var(--brass);transition:width .2s linear;}
+  .audio-row.done{background:rgba(74,124,89,.16);border-color:rgba(143,212,164,.45);cursor:default;}
+  .audio-row.done .ic{border-color:#8fd4a4;color:#8fd4a4;}
+  .audio-row.done .nm{color:#cfe9d7;}
   /* ---------- safety ---------- */
   .safety-row{display:flex;gap:11px;align-items:center;padding:11px 12px;margin:2px 0 12px;border-radius:4px;
     cursor:pointer;background:rgba(193,80,60,.13);border:1px solid rgba(193,80,60,.55);transition:.12s;}
@@ -175,7 +191,7 @@
 </div>
 
 <script src="safety-data.js?v=2"></script>
-<script src="stops-data.js?v=13"></script>
+<script src="stops-data.js?v=14"></script>
 <script src="assets/vendor/leaflet/leaflet.js"></script>
 <script>
 (function(){
@@ -297,6 +313,63 @@
     r.addEventListener('click',openSafety);
     r.addEventListener('keydown',function(e){ if(e.key==='Enter'){openSafety();} });
     list.insertBefore(r, list.firstChild);
+  })();
+  // ---- offline audio: explicit download, never silent ----
+  (function(){
+    if(!('serviceWorker' in navigator)) return;
+    var urls=(window.STOPS||[]).filter(function(s){return s.audio;}).map(function(s){return s.audio;});
+    if(!urls.length) return;
+
+    var row=document.createElement('div'); row.className='audio-row'; row.tabIndex=0;
+    row.innerHTML='<span class="ic">&#9835;</span><span class="tx">'+
+      '<span class="nm">Download audio for offline use</span>'+
+      '<span class="sc">'+urls.length+' stops &middot; about 10 MB</span></span>'+
+      '<span class="bar"><i></i></span>';
+    var sub=row.querySelector('.sc'), bar=row.querySelector('.bar'), fill=bar.querySelector('i');
+    var busy=false, saved=false;
+    var DONE='Saved on this phone &middot; works with no signal';
+
+    function setSub(h){ sub.innerHTML=h; }
+    function markSaved(){ saved=true; busy=false; row.classList.add('done');
+      bar.classList.remove('on'); setSub(DONE); }
+
+    function post(msg){
+      if(navigator.serviceWorker.controller){ navigator.serviceWorker.controller.postMessage(msg); return; }
+      navigator.serviceWorker.ready.then(function(reg){ if(reg.active) reg.active.postMessage(msg); });
+    }
+    function start(){
+      if(busy||saved) return;
+      busy=true; bar.classList.add('on'); fill.style.width='0%'; setSub('Starting&hellip;');
+      post({type:'cache-audio',urls:urls});
+    }
+
+    navigator.serviceWorker.addEventListener('message',function(e){
+      var d=e.data||{};
+      if(d.type==='audio-status'){
+        if(d.cached>=d.total) markSaved();
+        else if(d.cached>0) setSub(d.cached+' of '+d.total+' saved &middot; tap to finish');
+        return;
+      }
+      if(d.type==='cache-audio-progress'){
+        bar.classList.add('on');
+        fill.style.width=Math.round(d.done/d.total*100)+'%';
+        setSub('Saving '+d.done+' of '+d.total+'&hellip;');
+        return;
+      }
+      if(d.type==='cache-audio-done'){
+        if(d.failed===0){ markSaved(); }
+        else { busy=false; bar.classList.remove('on');
+               setSub((d.total-d.failed)+' of '+d.total+' saved &middot; tap to retry the rest'); }
+      }
+    });
+
+    row.addEventListener('click',start);
+    row.addEventListener('keydown',function(e){ if(e.key==='Enter'){start();} });
+
+    var sr=list.querySelector('.safety-row');
+    if(sr) list.insertBefore(row, sr.nextSibling); else list.insertBefore(row, list.firstChild);
+
+    navigator.serviceWorker.ready.then(function(){ post({type:'audio-status',urls:urls}); });
   })();
   // first-visit notice
   (function(){
